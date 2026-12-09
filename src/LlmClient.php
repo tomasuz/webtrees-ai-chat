@@ -58,7 +58,8 @@ final class LlmClient
      * @param list<array<string,mixed>> $tools
      * @param bool|null                 $thinking null = server default
      *
-     * @return array<string,mixed> The assistant message (content and/or tool_calls).
+     * @return array{message:array<string,mixed>,model:string,prompt_tokens:int,completion_tokens:int}
+     *         The assistant message (content and/or tool_calls), the model used and token counts.
      */
     public function chat(array $messages, array $tools, int $max_tokens, float $temperature, bool|null $thinking): array
     {
@@ -93,7 +94,12 @@ final class LlmClient
             throw new RuntimeException('Unexpected response from the language model.');
         }
 
-        return $message;
+        return [
+            'message'           => $message,
+            'model'             => is_string($data['model'] ?? null) ? $data['model'] : $model,
+            'prompt_tokens'     => (int) ($data['usage']['prompt_tokens'] ?? 0),
+            'completion_tokens' => (int) ($data['usage']['completion_tokens'] ?? 0),
+        ];
     }
 
     private function client(int $timeout): Client

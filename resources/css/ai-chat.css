@@ -99,6 +99,28 @@
   margin-top: 0.75rem;
 }
 
+.ai-chat-log-question {
+  white-space: pre-wrap;
+  font-weight: 500;
+}
+
+.ai-chat-log-answer {
+  margin-top: 0.25rem;
+  padding: 0.5rem;
+  background: var(--bs-tertiary-bg, #f8f9fa);
+}
+
+.ai-chat-log-answer > :last-child {
+  margin-bottom: 0;
+}
+
+.ai-chat-log-tool {
+  max-height: 12rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  font-size: 0.75rem;
+}
+
 @keyframes ai-chat-pulse {
   50% {
     opacity: 0.35;

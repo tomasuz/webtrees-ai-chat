@@ -24,8 +24,12 @@ user**, so the model sees only what that user could see in the web pages.
   - `tree_summary` — counts of records
 - Answers are rendered with webtrees' own Markdown renderer: HTML is escaped
   and `@I123@` / `@F45@` become links to the records (names follow privacy).
-- The conversation is kept in the browser tab (`sessionStorage`); nothing is
-  stored on the server.
+- The conversation is kept in the browser tab (`sessionStorage`).
+- **Conversation log**: every question and answer is saved in the database
+  (table `<prefix>ai_chat_log`) and can be read, filtered and deleted by
+  administrators in Control panel → Modules → AI assistant → Conversation log.
+  Saving can be switched off, and old entries can be deleted automatically.
+  Users are told in the chat window that their questions are saved.
 - Administrators see which tools the model called (and their results) under
   each answer, to check where the answer came from.
 - Settings in the control panel: API address, model, API key, reasoning
@@ -67,8 +71,18 @@ time and all answers were correct; answers take about 15–20 s instead of 5 s.
 
 - Only the data visible to the current user is passed to the model, but that
   data *is* sent to the configured API. Use a model server that you control.
-- The module does not log questions or answers. Errors from the model server
-  are written to the webtrees error log.
+- When the conversation log is on, the module stores the question, the answer,
+  the tool calls and their results, the user name and the IP address. Tool
+  results contain the data that the user was allowed to see. Consider a
+  retention period and mention the log in your site's privacy policy.
+- Deleting a tree deletes its log entries. Deleting a user keeps the entries
+  with the user name saved at the time.
+- Errors from the model server are also written to the webtrees error log.
+
+## Uninstalling
+
+Delete the folder `modules_v4/ai-chat`. The table `<prefix>ai_chat_log` is
+not removed automatically; drop it yourself if you no longer need the log.
 
 ## License
 

@@ -15,6 +15,7 @@ namespace Tomasuz\WebtreesAiChat;
 
 use Aura\Router\Route;
 use Fisharebest\Webtrees\Auth;
+use Fisharebest\Webtrees\Contracts\UserInterface;
 use Fisharebest\Webtrees\FlashMessages;
 use Fisharebest\Webtrees\Http\RequestHandlers\IndividualPage;
 use Fisharebest\Webtrees\I18N;
@@ -33,6 +34,7 @@ use Fisharebest\Webtrees\Module\ModuleMenuTrait;
 use Fisharebest\Webtrees\Registry;
 use Fisharebest\Webtrees\Services\RelationshipService;
 use Fisharebest\Webtrees\Services\SearchService;
+use Fisharebest\Webtrees\Services\TreeService;
 use Fisharebest\Webtrees\Session;
 use Fisharebest\Webtrees\Tree;
 use Fisharebest\Webtrees\Validator;
@@ -42,8 +44,10 @@ use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Throwable;
 
+use function array_filter;
 use function array_key_exists;
 use function array_slice;
+use function ceil;
 use function date;
 use function e;
 use function end;
@@ -55,12 +59,16 @@ use function is_array;
 use function is_file;
 use function is_string;
 use function json_decode;
+use function json_encode;
 use function max;
 use function mb_substr;
+use function microtime;
 use function min;
 use function preg_replace;
+use function preg_match;
 use function redirect;
 use function response;
+use function round;
 use function route;
 use function strip_tags;
 use function trim;
@@ -73,12 +81,15 @@ final class AiChatModule extends AbstractModule implements ModuleCustomInterface
     use ModuleConfigTrait;
     use ModuleGlobalTrait;
 
-    public const string VERSION = '0.1.0';
+    public const string VERSION = '0.2.0';
 
     // How many previous messages (questions and answers) are sent to the model.
     private const int MAX_HISTORY = 20;
 
     private const int MAX_MESSAGE_LENGTH = 4000;
+
+    // Entries per page in the conversation log.
+    private const int LOG_PAGE_SIZE = 50;
 
     private const array DEFAULTS = [
         'base_url'     => 'http://127.0.0.1:8181/v1',
@@ -90,6 +101,10 @@ final class AiChatModule extends AbstractModule implements ModuleCustomInterface
         'timeout'      => '300',
         'thinking'     => 'on',
         'extra_prompt' => '',
+        // Save questions and answers in the database.
+        'log_enabled'        => '1',
+        // Delete saved entries older than this (0 = keep).
+        'log_retention_days' => '0',
     ];
 
     // By default, only signed-in members can use the assistant (it uses GPU time).
@@ -98,12 +113,25 @@ final class AiChatModule extends AbstractModule implements ModuleCustomInterface
     public function __construct(
         private readonly SearchService $search_service,
         private readonly RelationshipService $relationship_service,
+        private readonly TreeService $tree_service,
+        private readonly ChatLog $chat_log,
     ) {
     }
 
     public function boot(): void
     {
         View::registerNamespace($this->name(), $this->resourcesFolder() . 'views/');
+
+        // Create/update the log table.
+        try {
+            $version = (int) $this->getPreference('schema_version', '0');
+
+            if ($version < ChatLog::SCHEMA_VERSION) {
+                $this->setPreference('schema_version', (string) $this->chat_log->updateSchema($version));
+            }
+        } catch (Throwable $ex) {
+            Log::addErrorLog('AI chat: cannot create the log table: ' . $ex->getMessage());
+        }
     }
 
     public function title(): string
@@ -124,6 +152,11 @@ final class AiChatModule extends AbstractModule implements ModuleCustomInterface
     public function customModuleVersion(): string
     {
         return self::VERSION;
+    }
+
+    public function customModuleLatestVersionUrl(): string
+    {
+        return 'https://raw.githubusercontent.com/tomasuz/webtrees-ai-chat/main/latest-version.txt';
     }
 
     public function customModuleSupportUrl(): string
@@ -193,8 +226,9 @@ final class AiChatModule extends AbstractModule implements ModuleCustomInterface
             'title'   => $this->title(),
             'tree'    => $tree,
             'focus'   => $focus,
-            'ask_url' => route('module', ['module' => $this->name(), 'action' => 'Ask', 'tree' => $tree->name()]),
-            'js_url'  => $this->assetUrl('js/ai-chat.js'),
+            'ask_url'     => route('module', ['module' => $this->name(), 'action' => 'Ask', 'tree' => $tree->name()]),
+            'js_url'      => $this->assetUrl('js/ai-chat.js'),
+            'log_enabled' => $this->setting('log_enabled') === '1',
         ]);
     }
 
@@ -205,8 +239,10 @@ final class AiChatModule extends AbstractModule implements ModuleCustomInterface
 
         Auth::checkComponentAccess($this, ModuleMenuInterface::class, $tree, $user);
 
-        $raw        = Validator::parsedBody($request)->string('messages', '');
-        $focus_xref = Validator::parsedBody($request)->isXref()->string('focus', '');
+        $raw             = Validator::parsedBody($request)->string('messages', '');
+        $focus_xref      = Validator::parsedBody($request)->isXref()->string('focus', '');
+        $conversation_id = $this->conversationId(Validator::parsedBody($request)->string('conversation', ''));
+        $start           = microtime(true);
 
         // The model may take minutes.  Release the session lock, so that the
         // user can keep using other pages meanwhile.
@@ -243,13 +279,24 @@ final class AiChatModule extends AbstractModule implements ModuleCustomInterface
         $temperature  = (float) $this->setting('temperature');
         $answer       = '';
         $trace        = [];
+        $usage        = ['model' => '', 'prompt_tokens' => 0, 'completion_tokens' => 0];
+        $question     = end($messages)['content'];
+        $log          = function (string|null $answer, string|null $error) use ($tree, $user, $request, $conversation_id, $focus, $question, &$trace, &$usage, $start): void {
+            $this->logExchange($tree, $user, $request, $conversation_id, $focus, $question, $answer, $error, $trace, $usage, $start);
+        };
 
         try {
             for ($round = 1; $round <= $max_rounds; $round++) {
                 // In the last round, do not offer tools, so that the model must answer.
                 $offer_tools = $round < $max_rounds;
-                $reply       = $client->chat($conversation, $offer_tools ? $tools->definitions() : [], $max_tokens, $temperature, $thinking);
+                $response    = $client->chat($conversation, $offer_tools ? $tools->definitions() : [], $max_tokens, $temperature, $thinking);
+                $reply       = $response['message'];
                 $tool_calls  = $reply['tool_calls'] ?? [];
+
+                $usage['model']             = $response['model'];
+                $usage['prompt_tokens']     += $response['prompt_tokens'];
+                $usage['completion_tokens'] += $response['completion_tokens'];
+
                 $content     = is_string($reply['content'] ?? null) ? $reply['content'] : '';
 
                 if (!$offer_tools || !is_array($tool_calls) || $tool_calls === []) {
@@ -276,6 +323,7 @@ final class AiChatModule extends AbstractModule implements ModuleCustomInterface
             }
         } catch (Throwable $ex) {
             Log::addErrorLog('AI chat: ' . $ex->getMessage());
+            $log(null, $ex->getMessage());
 
             $message = I18N::translate('The language model is not available.');
 
@@ -290,8 +338,12 @@ final class AiChatModule extends AbstractModule implements ModuleCustomInterface
         $answer = trim((string) preg_replace('/<think>.*?<\/think>/s', '', $answer));
 
         if ($answer === '') {
+            $log(null, 'Empty answer');
+
             return response(['error' => I18N::translate('The language model did not return an answer.')], 502);
         }
+
+        $log($answer, null);
 
         $data = [
             'text' => $answer,
@@ -331,6 +383,7 @@ final class AiChatModule extends AbstractModule implements ModuleCustomInterface
             'status'    => $status,
             'status_ok' => $ok,
             'version'   => self::VERSION,
+            'log_url'   => route('module', ['module' => $this->name(), 'action' => 'AdminLog']),
         ]);
     }
 
@@ -353,6 +406,9 @@ final class AiChatModule extends AbstractModule implements ModuleCustomInterface
         $this->setPreference('timeout', (string) max(10, min(3600, (int) $params->string('timeout', '300'))));
         $this->setPreference('extra_prompt', trim($params->string('extra_prompt', '')));
 
+        $this->setPreference('log_enabled', $params->boolean('log_enabled', false) ? '1' : '0');
+        $this->setPreference('log_retention_days', (string) max(0, min(36500, (int) $params->string('log_retention_days', '0'))));
+
         $thinking = $params->string('thinking', 'on');
         $this->setPreference('thinking', in_array($thinking, ['on', 'off', 'default'], true) ? $thinking : 'on');
 
@@ -367,6 +423,137 @@ final class AiChatModule extends AbstractModule implements ModuleCustomInterface
         FlashMessages::addMessage(I18N::translate('The preferences for the module “%s” have been updated.', $this->title()), 'success');
 
         return redirect($this->getConfigLink());
+    }
+
+    /**
+     * The conversation log (administrators only - the action name contains "Admin").
+     */
+    public function getAdminLogAction(ServerRequestInterface $request): ResponseInterface
+    {
+        $this->layout = 'layouts/administration';
+
+        $filters = $this->logFilters(Validator::queryParams($request));
+        $page    = max(1, Validator::queryParams($request)->integer('page', 1));
+
+        [$rows, $total] = $this->chat_log->search($filters, ($page - 1) * self::LOG_PAGE_SIZE, self::LOG_PAGE_SIZE);
+
+        $trees   = $this->tree_service->all()->mapWithKeys(static fn (Tree $tree): array => [$tree->id() => $tree]);
+        $entries = [];
+
+        foreach ($rows as $row) {
+            $tree       = $trees->get((int) $row->gedcom_id);
+            $tool_calls = json_decode((string) $row->tool_calls, true);
+
+            $entries[] = [
+                'id'              => (int) $row->log_id,
+                'time'            => Registry::timestampFactory()->fromString((string) $row->created_at)->isoFormat('YYYY-MM-DD HH:mm'),
+                'tree'            => $tree,
+                'user_name'       => (string) $row->user_name,
+                'ip_address'      => (string) $row->ip_address,
+                'conversation_id' => (string) $row->conversation_id,
+                'focus_xref'      => (string) $row->focus_xref,
+                'question'        => (string) $row->question,
+                'answer_html'     => $row->answer === null ? '' : Registry::markdownFactory()->markdown((string) $row->answer, $tree),
+                'error'           => (string) $row->error,
+                'tool_calls'      => is_array($tool_calls) ? $tool_calls : [],
+                'model'           => (string) $row->model,
+                'duration'        => (int) $row->duration_ms / 1000,
+                'tokens'          => (int) $row->prompt_tokens + (int) $row->completion_tokens,
+            ];
+        }
+
+        return $this->viewResponse($this->name() . '::log', [
+            'title'       => I18N::translate('AI assistant') . ' — ' . I18N::translate('Conversation log'),
+            'module'      => $this->name(),
+            'entries'     => $entries,
+            'filters'     => $filters,
+            'page'        => $page,
+            'page_size'   => self::LOG_PAGE_SIZE,
+            'pages'       => max(1, (int) ceil($total / self::LOG_PAGE_SIZE)),
+            'total'       => $total,
+            'trees'       => $trees,
+            'log_enabled' => $this->setting('log_enabled') === '1',
+            'config_url'  => $this->getConfigLink(),
+            'css_url'     => $this->assetUrl('css/ai-chat.css'),
+        ]);
+    }
+
+    public function postAdminLogDeleteAction(ServerRequestInterface $request): ResponseInterface
+    {
+        $params  = Validator::parsedBody($request);
+        $filters = $this->logFilters($params);
+        $log_id  = (int) $params->string('log_id', '0');
+
+        $deleted = $log_id > 0 ? $this->chat_log->delete($log_id) : $this->chat_log->deleteMatching($filters);
+
+        FlashMessages::addMessage(I18N::translate('Deleted entries: %s', I18N::number($deleted)), 'success');
+
+        return redirect(route('module', ['module' => $this->name(), 'action' => 'AdminLog'] + array_filter($filters)));
+    }
+
+    /**
+     * @return array{tree:int,user:string,search:string,conversation:string}
+     */
+    private function logFilters(Validator $params): array
+    {
+        return [
+            'tree'         => (int) $params->string('tree', '0'),
+            'user'         => trim($params->string('user', '')),
+            'search'       => trim($params->string('search', '')),
+            'conversation' => $this->conversationId($params->string('conversation', '')),
+        ];
+    }
+
+    private function conversationId(string $id): string
+    {
+        return preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/', $id) === 1 ? $id : '';
+    }
+
+    /**
+     * Save a question and its answer (or error) in the log.  Never fails the request.
+     *
+     * @param list<array<string,mixed>>                                           $trace
+     * @param array{model:string,prompt_tokens:int,completion_tokens:int}       $usage
+     */
+    private function logExchange(
+        Tree $tree,
+        UserInterface $user,
+        ServerRequestInterface $request,
+        string $conversation_id,
+        Individual|null $focus,
+        string $question,
+        string|null $answer,
+        string|null $error,
+        array $trace,
+        array $usage,
+        float $start,
+    ): void {
+        if ($this->setting('log_enabled') !== '1') {
+            return;
+        }
+
+        try {
+            $this->chat_log->add([
+                'gedcom_id'         => $tree->id(),
+                'user_id'           => $user->id() > 0 ? $user->id() : null,
+                'user_name'         => mb_substr($user->userName(), 0, 32),
+                'ip_address'        => mb_substr(Validator::attributes($request)->string('client-ip', ''), 0, 45),
+                'conversation_id'   => $conversation_id,
+                'focus_xref'        => $focus?->xref() ?? '',
+                'question'          => $question,
+                'answer'            => $answer,
+                'error'             => $error === null ? null : mb_substr($error, 0, 2000),
+                'tool_calls'        => $trace === [] ? null : (string) json_encode($trace, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE),
+                'model'             => mb_substr($usage['model'], 0, 255),
+                'duration_ms'       => (int) round((microtime(true) - $start) * 1000),
+                'prompt_tokens'     => $usage['prompt_tokens'],
+                'completion_tokens' => $usage['completion_tokens'],
+            ]);
+
+            $this->chat_log->purgeOlderThan((int) $this->setting('log_retention_days'));
+        } catch (Throwable $ex) {
+            Log::addErrorLog('AI chat: cannot save the log: ' . $ex->getMessage());
+        }
     }
 
     private function setting(string $key): string

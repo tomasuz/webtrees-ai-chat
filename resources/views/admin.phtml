@@ -9,6 +9,7 @@ use Fisharebest\Webtrees\I18N;
  * @var array<string,string> $settings
  * @var string               $status
  * @var bool                 $status_ok
+ * @var string               $log_url
  * @var string               $title
  * @var string               $version
  */
@@ -25,6 +26,10 @@ use Fisharebest\Webtrees\I18N;
 
 <p>
     <?= I18N::translate('Who can use the assistant is set for each tree in Control panel → Modules → Menus.') ?>
+</p>
+
+<p>
+    <a href="<?= e($log_url) ?>" class="btn btn-outline-primary"><?= I18N::translate('Conversation log') ?></a>
 </p>
 
 <form method="post">
@@ -102,6 +107,25 @@ use Fisharebest\Webtrees\I18N;
         <label for="extra_prompt" class="col-sm-3 col-form-label"><?= I18N::translate('Additional instructions for the model') ?></label>
         <div class="col-sm-9">
             <textarea id="extra_prompt" name="extra_prompt" class="form-control" rows="4"><?= e($settings['extra_prompt']) ?></textarea>
+        </div>
+    </div>
+
+    <div class="row mb-3">
+        <div class="col-sm-3 col-form-label"><?= I18N::translate('Conversation log') ?></div>
+        <div class="col-sm-9">
+            <div class="form-check">
+                <input class="form-check-input" type="checkbox" id="log_enabled" name="log_enabled" value="1" <?= $settings['log_enabled'] === '1' ? 'checked' : '' ?>>
+                <label class="form-check-label" for="log_enabled"><?= I18N::translate('Save all questions and answers in the database') ?></label>
+            </div>
+            <div class="form-text"><?= I18N::translate('Users are told in the chat window that their questions are saved.') ?></div>
+        </div>
+    </div>
+
+    <div class="row mb-3">
+        <label for="log_retention_days" class="col-sm-3 col-form-label"><?= I18N::translate('Keep saved conversations (days)') ?></label>
+        <div class="col-sm-9">
+            <input type="number" id="log_retention_days" name="log_retention_days" class="form-control" min="0" max="36500" value="<?= e($settings['log_retention_days']) ?>">
+            <div class="form-text"><?= I18N::translate('0 = keep forever.') ?></div>
         </div>
     </div>
 

@@ -1,0 +1,190 @@
+<?php
+
+declare(strict_types=1);
+
+use Fisharebest\Webtrees\Http\RequestHandlers\ControlPanel;
+use Fisharebest\Webtrees\I18N;
+use Fisharebest\Webtrees\Tree;
+use Illuminate\Support\Collection;
+
+/**
+ * @var string                                                         $config_url
+ * @var string                                                         $css_url
+ * @var list<array<string,mixed>>                                      $entries
+ * @var array{tree:int,user:string,search:string,conversation:string}  $filters
+ * @var bool                                                           $log_enabled
+ * @var string                                                         $module
+ * @var int                                                            $page
+ * @var int                                                            $page_size
+ * @var int                                                            $pages
+ * @var string                                                         $title
+ * @var int                                                            $total
+ * @var Collection<int,Tree>                                           $trees
+ */
+
+// URL of this page with other filters/page.  Works with and without "pretty URLs".
+$page_url = static fn (array $parameters): string => route('module', ['module' => $module, 'action' => 'AdminLog'] + array_filter($parameters));
+
+// Hidden fields that keep the route when the filter form is submitted with GET.
+$form_action = route('module', ['module' => $module, 'action' => 'AdminLog']);
+parse_str((string) parse_url($form_action, PHP_URL_QUERY), $route_fields);
+$form_action = strtok($form_action, '?');
+
+$first = $total === 0 ? 0 : ($page - 1) * $page_size + 1;
+$last  = ($page - 1) * $page_size + count($entries);
+
+?>
+
+<?= view('components/breadcrumbs', ['links' => [route(ControlPanel::class) => I18N::translate('Control panel'), $config_url => I18N::translate('AI assistant'), I18N::translate('Conversation log')]]) ?>
+
+<link rel="stylesheet" href="<?= e($css_url) ?>">
+
+<h1><?= e($title) ?></h1>
+
+<?php if (!$log_enabled) : ?>
+    <div class="alert alert-warning">
+        <?= I18N::translate('Saving of conversations is switched off in the module settings.') ?>
+        <a href="<?= e($config_url) ?>"><?= I18N::translate('Preferences') ?></a>
+    </div>
+<?php endif ?>
+
+<form method="get" action="<?= e($form_action) ?>" class="row g-2 mb-3 align-items-end">
+    <?php foreach ($route_fields as $name => $value) : ?>
+        <input type="hidden" name="<?= e((string) $name) ?>" value="<?= e((string) $value) ?>">
+    <?php endforeach ?>
+
+    <div class="col-sm-3">
+        <label for="tree" class="form-label"><?= I18N::translate('Family tree') ?></label>
+        <select id="tree" name="tree" class="form-select">
+            <option value="0"><?= I18N::translate('All') ?></option>
+            <?php foreach ($trees as $id => $tree) : ?>
+                <option value="<?= $id ?>" <?= $filters['tree'] === $id ? 'selected' : '' ?>><?= e($tree->title()) ?></option>
+            <?php endforeach ?>
+        </select>
+    </div>
+    <div class="col-sm-2">
+        <label for="user" class="form-label"><?= I18N::translate('Username') ?></label>
+        <input type="text" id="user" name="user" class="form-control" value="<?= e($filters['user']) ?>">
+    </div>
+    <div class="col-sm-4">
+        <label for="search" class="form-label"><?= I18N::translate('Text in question or answer') ?></label>
+        <input type="search" id="search" name="search" class="form-control" value="<?= e($filters['search']) ?>">
+    </div>
+    <?php if ($filters['conversation'] !== '') : ?>
+        <input type="hidden" name="conversation" value="<?= e($filters['conversation']) ?>">
+    <?php endif ?>
+    <div class="col-sm-3">
+        <button type="submit" class="btn btn-primary"><?= I18N::translate('Filter') ?></button>
+        <a href="<?= e($page_url([])) ?>" class="btn btn-secondary"><?= I18N::translate('Reset') ?></a>
+    </div>
+</form>
+
+<?php if ($filters['conversation'] !== '') : ?>
+    <p>
+        <?= I18N::translate('Showing one conversation.') ?>
+        <a href="<?= e($page_url(['tree' => $filters['tree'], 'user' => $filters['user'], 'search' => $filters['search']])) ?>"><?= I18N::translate('Show all conversations') ?></a>
+    </p>
+<?php endif ?>
+
+<p class="text-muted">
+    <?= I18N::translate('Entries %s–%s of %s', I18N::number($first), I18N::number($last), I18N::number($total)) ?>
+</p>
+
+<?php if ($entries !== []) : ?>
+    <table class="table table-sm table-bordered ai-chat-log-table">
+        <thead>
+            <tr>
+                <th><?= I18N::translate('Date') ?></th>
+                <th><?= I18N::translate('User') ?></th>
+                <th><?= I18N::translate('Question and answer') ?></th>
+                <th><?= I18N::translate('Details') ?></th>
+                <th></th>
+            </tr>
+        </thead>
+        <tbody>
+            <?php foreach ($entries as $entry) : ?>
+                <tr>
+                    <td class="text-nowrap">
+                        <?= e($entry['time']) ?>
+                        <?php if ($entry['conversation_id'] !== '' && $filters['conversation'] === '') : ?>
+                            <br>
+                            <a href="<?= e($page_url(['conversation' => $entry['conversation_id']])) ?>" class="small"><?= I18N::translate('Conversation') ?></a>
+                        <?php endif ?>
+                    </td>
+                    <td>
+                        <?= $entry['user_name'] === '' ? I18N::translate('Visitor') : e($entry['user_name']) ?>
+                        <?php if ($entry['ip_address'] !== '') : ?>
+                            <br><span class="small text-muted"><?= e($entry['ip_address']) ?></span>
+                        <?php endif ?>
+                        <br><span class="small"><?= $entry['tree'] instanceof Tree ? e($entry['tree']->title()) : '' ?></span>
+                    </td>
+                    <td>
+                        <div class="ai-chat-log-question"><?= e($entry['question']) ?></div>
+                        <?php if ($entry['error'] !== '') : ?>
+                            <div class="text-danger small"><?= I18N::translate('Error') ?>: <?= e($entry['error']) ?></div>
+                        <?php else : ?>
+                            <details>
+                                <summary><?= I18N::translate('Answer') ?></summary>
+                                <div class="ai-chat-log-answer"><?= $entry['answer_html'] ?></div>
+                            </details>
+                        <?php endif ?>
+                    </td>
+                    <td class="small">
+                        <?php if ($entry['focus_xref'] !== '') : ?>
+                            <?= I18N::translate('Context') ?>: <?= e($entry['focus_xref']) ?><br>
+                        <?php endif ?>
+                        <?= e($entry['model']) ?><br>
+                        <?= I18N::number($entry['duration'], 1) ?> s, <?= I18N::number($entry['tokens']) ?> tok.
+                        <?php if ($entry['tool_calls'] !== []) : ?>
+                            <details>
+                                <summary><?= I18N::translate('Tool calls') ?> (<?= count($entry['tool_calls']) ?>)</summary>
+                                <?php foreach ($entry['tool_calls'] as $call) : ?>
+                                    <pre class="ai-chat-log-tool"><?= e(($call['tool'] ?? '') . ' ' . json_encode($call['arguments'] ?? [], JSON_UNESCAPED_UNICODE) . "\n→ " . ($call['result'] ?? '')) ?></pre>
+                                <?php endforeach ?>
+                            </details>
+                        <?php endif ?>
+                    </td>
+                    <td>
+                        <form method="post" action="<?= e(route('module', ['module' => $module, 'action' => 'AdminLogDelete'])) ?>">
+                            <input type="hidden" name="log_id" value="<?= $entry['id'] ?>">
+                            <?php foreach ($filters as $name => $value) : ?>
+                                <input type="hidden" name="<?= e($name) ?>" value="<?= e((string) $value) ?>">
+                            <?php endforeach ?>
+                            <button type="submit" class="btn btn-sm btn-link text-danger" aria-label="<?= I18N::translate('delete') ?>"
+                                    data-wt-confirm="<?= I18N::translate('Delete this entry?') ?>">
+                                <?= view('icons/delete') ?>
+                            </button>
+                            <?= csrf_field() ?>
+                        </form>
+                    </td>
+                </tr>
+            <?php endforeach ?>
+        </tbody>
+    </table>
+
+    <?php if ($pages > 1) : ?>
+        <nav>
+            <ul class="pagination">
+                <li class="page-item <?= $page <= 1 ? 'disabled' : '' ?>">
+                    <a class="page-link" href="<?= e($page_url($filters + ['page' => $page - 1])) ?>">«</a>
+                </li>
+                <li class="page-item disabled"><span class="page-link"><?= I18N::number($page) ?> / <?= I18N::number($pages) ?></span></li>
+                <li class="page-item <?= $page >= $pages ? 'disabled' : '' ?>">
+                    <a class="page-link" href="<?= e($page_url($filters + ['page' => $page + 1])) ?>">»</a>
+                </li>
+            </ul>
+        </nav>
+    <?php endif ?>
+
+    <form method="post" action="<?= e(route('module', ['module' => $module, 'action' => 'AdminLogDelete'])) ?>">
+        <?php foreach ($filters as $name => $value) : ?>
+            <input type="hidden" name="<?= e($name) ?>" value="<?= e((string) $value) ?>">
+        <?php endforeach ?>
+        <button type="submit" class="btn btn-danger"
+                data-wt-confirm="<?= I18N::translate('Delete all %s entries shown by this filter?', I18N::number($total)) ?>">
+            <?= view('icons/delete') ?>
+            <?= I18N::translate('Delete all %s entries shown by this filter', I18N::number($total)) ?>
+        </button>
+        <?= csrf_field() ?>
+    </form>
+<?php endif ?>

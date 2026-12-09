@@ -24,6 +24,20 @@
   const csrf = csrfMeta ? csrfMeta.content : '';
   const MAX_STORED = 40;
 
+  // Identifies the conversation in the server log; a new one for "New conversation".
+  function newConversationId () {
+    if (window.crypto && typeof window.crypto.randomUUID === 'function') {
+      return window.crypto.randomUUID();
+    }
+    return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function (c) {
+      const r = Math.random() * 16 | 0;
+      return (c === 'x' ? r : (r & 0x3 | 0x8)).toString(16);
+    });
+  }
+
+  let conversationId = sessionStorage.getItem(storageKey + '-id') || newConversationId();
+  sessionStorage.setItem(storageKey + '-id', conversationId);
+
   let history = [];
   try {
     history = JSON.parse(sessionStorage.getItem(storageKey) || '[]');
@@ -92,6 +106,7 @@
     body.set('_csrf', csrf);
     body.set('messages', JSON.stringify(messages));
     body.set('focus', root.dataset.focus || '');
+    body.set('conversation', conversationId);
 
     try {
       const response = await fetch(root.dataset.askUrl, {
@@ -151,6 +166,8 @@
   clearButton.addEventListener('click', function () {
     history = [];
     sessionStorage.removeItem(storageKey);
+    conversationId = newConversationId();
+    sessionStorage.setItem(storageKey + '-id', conversationId);
     log.replaceChildren();
     textarea.focus();
   });

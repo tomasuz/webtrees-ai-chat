@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.2.0 — 2026-12-09
+
+- Conversation log: every question and answer (or error) is saved in the
+  table `<prefix>ai_chat_log`, with tree, user, IP address, conversation ID,
+  context individual, tool calls, model, duration and token counts.
+  The table is created automatically with the webtrees database layer
+  (tested with PostgreSQL).
+- Control panel page "Conversation log": filter by tree, user, text or
+  conversation; view answers and tool calls; delete one entry or all entries
+  matching a filter.
+- Settings: switch saving on/off (on by default) and keep entries for a given
+  number of days (0 = forever).
+- The chat window tells users that their questions are saved.
+- webtrees shows when a new version of the module is available.
+
 ## 0.1.0 — 2026-12-09
 
 First version.
