@@ -1,0 +1,119 @@
+<?php
+
+declare(strict_types=1);
+
+use Fisharebest\Webtrees\Http\RequestHandlers\ControlPanel;
+use Fisharebest\Webtrees\I18N;
+
+/**
+ * @var array<string,string> $settings
+ * @var string               $status
+ * @var bool                 $status_ok
+ * @var string               $title
+ * @var string               $version
+ */
+
+?>
+
+<?= view('components/breadcrumbs', ['links' => [route(ControlPanel::class) => I18N::translate('Control panel'), $title]]) ?>
+
+<h1><?= e($title) ?> <small class="text-muted"><?= e($version) ?></small></h1>
+
+<div class="alert <?= $status_ok ? 'alert-success' : 'alert-danger' ?>">
+    <strong><?= I18N::translate('Connection status') ?>:</strong> <?= $status ?>
+</div>
+
+<p>
+    <?= I18N::translate('Who can use the assistant is set for each tree in Control panel → Modules → Menus.') ?>
+</p>
+
+<form method="post">
+    <div class="row mb-3">
+        <label for="base_url" class="col-sm-3 col-form-label"><?= I18N::translate('API address') ?></label>
+        <div class="col-sm-9">
+            <input type="url" id="base_url" name="base_url" class="form-control" dir="ltr" required value="<?= e($settings['base_url']) ?>">
+            <div class="form-text"><?= I18N::translate('OpenAI-compatible API, for example http://127.0.0.1:8181/v1') ?></div>
+        </div>
+    </div>
+
+    <div class="row mb-3">
+        <label for="model" class="col-sm-3 col-form-label"><?= I18N::translate('Model') ?></label>
+        <div class="col-sm-9">
+            <input type="text" id="model" name="model" class="form-control" dir="ltr" value="<?= e($settings['model']) ?>">
+            <div class="form-text"><?= I18N::translate('Leave empty to use the first model offered by the server.') ?></div>
+        </div>
+    </div>
+
+    <div class="row mb-3">
+        <label for="api_key" class="col-sm-3 col-form-label"><?= I18N::translate('API key') ?></label>
+        <div class="col-sm-9">
+            <input type="password" id="api_key" name="api_key" class="form-control" dir="ltr" autocomplete="off"
+                   placeholder="<?= $settings['api_key'] === '' ? '' : e(I18N::translate('A key is saved. Leave empty to keep it.')) ?>">
+            <?php if ($settings['api_key'] !== '') : ?>
+                <div class="form-check mt-1">
+                    <input class="form-check-input" type="checkbox" id="remove_api_key" name="remove_api_key" value="1">
+                    <label class="form-check-label" for="remove_api_key"><?= I18N::translate('Remove the saved key') ?></label>
+                </div>
+            <?php endif ?>
+            <div class="form-text"><?= I18N::translate('Optional.') ?></div>
+        </div>
+    </div>
+
+    <div class="row mb-3">
+        <label for="thinking" class="col-sm-3 col-form-label"><?= I18N::translate('Reasoning (thinking) mode') ?></label>
+        <div class="col-sm-9">
+            <select id="thinking" name="thinking" class="form-select">
+                <option value="on" <?= $settings['thinking'] === 'on' ? 'selected' : '' ?>><?= I18N::translate('On (recommended: slower, but more accurate)') ?></option>
+                <option value="off" <?= $settings['thinking'] === 'off' ? 'selected' : '' ?>><?= I18N::translate('Off (faster, but the model often answers without looking up the data)') ?></option>
+                <option value="default" <?= $settings['thinking'] === 'default' ? 'selected' : '' ?>><?= I18N::translate('Server default') ?></option>
+            </select>
+        </div>
+    </div>
+
+    <div class="row mb-3">
+        <label for="max_tokens" class="col-sm-3 col-form-label"><?= I18N::translate('Maximum answer length (tokens)') ?></label>
+        <div class="col-sm-9">
+            <input type="number" id="max_tokens" name="max_tokens" class="form-control" min="256" max="131072" value="<?= e($settings['max_tokens']) ?>">
+        </div>
+    </div>
+
+    <div class="row mb-3">
+        <label for="temperature" class="col-sm-3 col-form-label"><?= I18N::translate('Temperature') ?></label>
+        <div class="col-sm-9">
+            <input type="number" id="temperature" name="temperature" class="form-control" min="0" max="2" step="0.1" value="<?= e($settings['temperature']) ?>">
+        </div>
+    </div>
+
+    <div class="row mb-3">
+        <label for="max_rounds" class="col-sm-3 col-form-label"><?= I18N::translate('Maximum tool rounds per question') ?></label>
+        <div class="col-sm-9">
+            <input type="number" id="max_rounds" name="max_rounds" class="form-control" min="1" max="20" value="<?= e($settings['max_rounds']) ?>">
+        </div>
+    </div>
+
+    <div class="row mb-3">
+        <label for="timeout" class="col-sm-3 col-form-label"><?= I18N::translate('Timeout (seconds)') ?></label>
+        <div class="col-sm-9">
+            <input type="number" id="timeout" name="timeout" class="form-control" min="10" max="3600" value="<?= e($settings['timeout']) ?>">
+        </div>
+    </div>
+
+    <div class="row mb-3">
+        <label for="extra_prompt" class="col-sm-3 col-form-label"><?= I18N::translate('Additional instructions for the model') ?></label>
+        <div class="col-sm-9">
+            <textarea id="extra_prompt" name="extra_prompt" class="form-control" rows="4"><?= e($settings['extra_prompt']) ?></textarea>
+        </div>
+    </div>
+
+    <button type="submit" class="btn btn-primary">
+        <?= view('icons/save') ?>
+        <?= I18N::translate('save') ?>
+    </button>
+
+    <a href="<?= route(ControlPanel::class) ?>" class="btn btn-secondary">
+        <?= view('icons/cancel') ?>
+        <?= I18N::translate('cancel') ?>
+    </a>
+
+    <?= csrf_field() ?>
+</form>
